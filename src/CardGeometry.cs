@@ -30,15 +30,22 @@ namespace LargeFolder
 
         public static CardPreviewLayout Preview(double width, double height, int count)
         {
+            return Preview(width, height, count, CardMetrics.DefaultScale);
+        }
+
+        /// <summary>Same preview at a custom item scale; scale 1 matches the three-argument overload.</summary>
+        public static CardPreviewLayout Preview(double width, double height, int count, double scale)
+        {
             width = Finite(width) && width > 0 ? width : MinCompactWidth;
             height = Finite(height) && height > 0 ? height : MinCompactHeight;
             count = Math.Max(0, count);
-            int columns = CellCount(width - 30, 2);
-            int rows = CellCount(height - 56, 1);
+            scale = CardMetrics.Normalize(scale);
+            int columns = CardMetrics.CompactColumns(width, scale);
+            int rows = CardMetrics.CompactRows(height, scale, false);
             int capacity = Capacity(columns, rows);
             if (count > capacity)
             {
-                rows = CellCount(height - 80, 1);
+                rows = CardMetrics.CompactRows(height, scale, true);
                 capacity = Capacity(columns, rows);
             }
             return new CardPreviewLayout
@@ -80,13 +87,6 @@ namespace LargeFolder
         private static bool Finite(double value)
         {
             return !Double.IsNaN(value) && !Double.IsInfinity(value);
-        }
-
-        private static int CellCount(double available, int minimum)
-        {
-            double cells = Math.Floor(available / 56);
-            if (cells >= Int32.MaxValue) return Int32.MaxValue;
-            return cells <= minimum ? minimum : (int)cells;
         }
 
         private static int Capacity(int columns, int rows)

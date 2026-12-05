@@ -18,6 +18,8 @@ $compilerArguments = @(
     '/reference:System.Runtime.Serialization.dll',
     "/reference:$visualBasic",
     $applicationSource,
+    (Join-Path (Split-Path -Parent $testRoot) 'src\CardGeometry.cs'),
+    (Join-Path (Split-Path -Parent $testRoot) 'src\DisplayMetrics.cs'),
     $testSource
 )
 & $compiler @compilerArguments

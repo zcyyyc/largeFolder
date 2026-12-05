@@ -18,6 +18,8 @@ $compilerArguments = @(
     "/reference:$visualBasic",
     (Join-Path $sourceRoot 'Storage.cs'),
     (Join-Path $sourceRoot 'ItemOrdering.cs'),
+    (Join-Path $sourceRoot 'CardGeometry.cs'),
+    (Join-Path $sourceRoot 'DisplayMetrics.cs'),
     (Join-Path $testRoot 'OrderingTests.cs')
 )
 & $compiler @compilerArguments

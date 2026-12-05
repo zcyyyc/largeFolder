@@ -44,6 +44,8 @@ namespace LargeFolder
         [DataMember(Order = 8, EmitDefaultValue = false)] public double CompactHeight { get; set; }
         [DataMember(Order = 9, EmitDefaultValue = false)] public double ExpandedWidth { get; set; }
         [DataMember(Order = 10, EmitDefaultValue = false)] public double ExpandedHeight { get; set; }
+        /// <summary>Item display scale; 0 keeps the historical 100% and stays out of config.json.</summary>
+        [DataMember(Order = 11, EmitDefaultValue = false)] public double DisplayScale { get; set; }
 
         public FolderGroup()
         {
@@ -222,6 +224,7 @@ namespace LargeFolder
                 group.CompactHeight = NormalizeSize(group.CompactHeight);
                 group.ExpandedWidth = NormalizeSize(group.ExpandedWidth);
                 group.ExpandedHeight = NormalizeSize(group.ExpandedHeight);
+                group.DisplayScale = NormalizeScale(group.DisplayScale);
                 List<ItemEntry> validItems = new List<ItemEntry>();
                 HashSet<string> paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 if (group.Items != null)
@@ -250,6 +253,13 @@ namespace LargeFolder
         private static double NormalizeSize(double value)
         {
             return Double.IsNaN(value) || Double.IsInfinity(value) || value < 0 ? 0 : value;
+        }
+
+        // Zero means the default 100%; any other usable value is clamped to the supported range.
+        private static double NormalizeScale(double value)
+        {
+            if (Double.IsNaN(value) || Double.IsInfinity(value) || value <= 0) return 0;
+            return Math.Max(CardMetrics.MinScale, Math.Min(CardMetrics.MaxScale, value));
         }
     }
 
