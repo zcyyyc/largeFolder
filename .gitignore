@@ -15,6 +15,7 @@ bin/
 obj/
 
 # Test fixtures, local reports and backups: track only reusable test sources
+/verify-report.txt
 /tests/*
 !/tests/*.cs
 !/tests/*.ps1

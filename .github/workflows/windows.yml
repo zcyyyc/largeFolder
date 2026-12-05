@@ -25,6 +25,8 @@ jobs:
         run: '& .\tests\run-ordering-tests.ps1'
       - name: Geometry and persistence tests
         run: '& .\tests\run-geometry-tests.ps1'
+      - name: Display scale tests
+        run: '& .\tests\run-scale-tests.ps1'
       - name: Package portable application
         run: '& .\package.ps1'
       - uses: actions/upload-artifact@v4
