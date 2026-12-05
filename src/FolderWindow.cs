@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -105,15 +106,28 @@ namespace LargeFolder
             if (!expanded || resizingCard) return;
             expanded = false; Left = anchorX; Top = anchorY; ApplyModeSize(); EnsureVisible(); controller.Save();
         }
-        private int CompactColumns(double width) { return CardGeometry.Preview(width, 112, 0).Columns; }
-        private int ExpandedColumns() { return Math.Max(1, (int)Math.Floor((Width - 59) / 80)); }
-        private double CompactHeight() { int columns = CompactColumns(Width > 0 ? Width : SmallW); int rows = Math.Max(1, (Math.Min(4, Group.Items.Count) + columns - 1) / columns); return 56 + rows * 56 + (Group.Items.Count > columns * rows ? 24 : 0); }
-        private double MinimumModeHeight(double width) { return expanded ? (searchShell != null && searchShell.Visibility == Visibility.Visible ? 216 : CardGeometry.MinExpandedHeight) : (Group.Items.Count > CompactColumns(width) ? 136 : CardGeometry.MinCompactHeight); }
+        private double DisplayScale { get { return CardMetrics.Normalize(Group.DisplayScale); } }
+        // Ask the shell for an icon larger than the tile so 150%-200% still downscales instead of stretching.
+        private static int IconRequestSize(CardMetrics metrics) { return Math.Min(256, Math.Max(48, (int)Math.Ceiling(metrics.IconSize * 1.5))); }
+        private CardMetrics Metrics() { return expanded ? CardMetrics.ForExpanded(DisplayScale) : CardMetrics.ForCompact(DisplayScale); }
+        private int CompactColumns(double width) { return CardMetrics.CompactColumns(width, DisplayScale); }
+        private int ExpandedColumns() { return CardMetrics.ExpandedColumns(Width, DisplayScale); }
+        private double CompactHeight() { return CardMetrics.CompactAutoHeight(Group.Items.Count, CompactColumns(Width > 0 ? Width : SmallW), DisplayScale); }
+        private double MinimumModeHeight(double width)
+        {
+            if (expanded)
+                return searchShell != null && searchShell.Visibility == Visibility.Visible
+                    ? CardMetrics.MinExpandedHeight(DisplayScale) + 46
+                    : CardMetrics.MinExpandedHeight(DisplayScale);
+            return Group.Items.Count > CompactColumns(width)
+                ? CardMetrics.MinCompactHeight(DisplayScale) + 24
+                : CardMetrics.MinCompactHeight(DisplayScale);
+        }
         private static double Clamp(double value, double min, double max) { return Math.Max(min, Math.Min(value, max)); }
         private void SetModeLimits(double width)
         {
             Rect area = CurrentWorkArea();
-            MinWidth = expanded ? CardGeometry.MinExpandedWidth : CardGeometry.MinCompactWidth;
+            MinWidth = expanded ? CardMetrics.MinExpandedWidth(DisplayScale) : CardMetrics.MinCompactWidth(DisplayScale);
             MinHeight = MinimumModeHeight(width);
             MaxWidth = Math.Max(MinWidth, Math.Min(CardGeometry.MaxWidth, area.Width));
             MaxHeight = Math.Max(MinHeight, Math.Min(CardGeometry.MaxHeight, area.Height));
@@ -126,10 +140,12 @@ namespace LargeFolder
                 SetModeLimits(preferredWidth > 0 ? preferredWidth : (expanded ? LargeW : SmallW));
                 Width = Clamp(preferredWidth > 0 ? preferredWidth : (expanded ? LargeW : SmallW), MinWidth, MaxWidth);
                 // Search is closed when rebuilding the view; its minimum is reapplied when opened.
-                if (expanded) MinHeight = CardGeometry.MinExpandedHeight;
+                if (expanded) MinHeight = CardMetrics.MinExpandedHeight(DisplayScale);
                 else MinHeight = MinimumModeHeight(Width);
                 double preferredHeight = expanded ? Group.ExpandedHeight : Group.CompactHeight;
-                double autoHeight = expanded ? 82 + (Group.Items.Count == 0 ? 110 : Math.Max(1, (Group.Items.Count + ExpandedColumns() - 1) / ExpandedColumns()) * 86) : CompactHeight();
+                double autoHeight = expanded
+                    ? CardMetrics.ExpandedAutoHeight(Group.Items.Count, ExpandedColumns(), DisplayScale)
+                    : CompactHeight();
                 Height = Clamp(preferredHeight > 0 ? preferredHeight : Math.Min(expanded ? LargeH : MaxHeight, autoHeight), MinHeight, MaxHeight);
                 Build(); EnsureVisible();
             } finally { applyingSize = false; }
@@ -141,21 +157,23 @@ namespace LargeFolder
             Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Render, new Action(delegate {
                 sizeRefreshQueued = false;
                 if (!IsLoaded || applyingSize) return;
-                if (expanded) { if (itemsPanel != null) { itemsPanel.Width = ExpandedColumns() * 80; FitExpandedHeight(); } }
+                if (expanded) { if (itemsPanel != null) { itemsPanel.Width = ExpandedColumns() * Metrics().CellWidth; FitExpandedHeight(); } }
                 else BuildCompact();
             }));
         }
         private void FitExpandedHeight()
         {
             if (!expanded || itemsPanel == null) return;
-            itemsPanel.Width = ExpandedColumns() * 80;
+            var metrics = Metrics();
+            itemsPanel.Width = ExpandedColumns() * metrics.CellWidth;
             int count = itemsPanel.Children.Count;
-            double body = Group.Items.Count == 0 || (count == 1 && itemsPanel.Children[0] is StackPanel) ? 110 : Math.Max(1, (count + ExpandedColumns() - 1) / ExpandedColumns()) * 86;
+            double body = Group.Items.Count == 0 || (count == 1 && itemsPanel.Children[0] is StackPanel) ? 110 : Math.Max(1, (count + ExpandedColumns() - 1) / ExpandedColumns()) * metrics.CellHeight;
             double tools = searchShell != null && searchShell.Visibility == Visibility.Visible ? 46 : 0;
-            if (!resizingCard && Group.ExpandedHeight <= 0) Height = Clamp(Math.Min(LargeH, 82 + tools + body), MinHeight, MaxHeight);
+            double preferredCap = Math.Min(LargeH * Math.Max(1, DisplayScale), MaxHeight);
+            if (!resizingCard && Group.ExpandedHeight <= 0) Height = Clamp(Math.Min(preferredCap, 82 + tools + body), MinHeight, MaxHeight);
             EnsureVisible();
         }
-        private void ShowSearch() { Expand(); searchShell.Visibility = Visibility.Visible; MinHeight = 216; if (Height < MinHeight) Height = MinHeight; FitExpandedHeight(); search.Focus(); search.SelectAll(); }
+        private void ShowSearch() { Expand(); searchShell.Visibility = Visibility.Visible; MinHeight = CardMetrics.MinExpandedHeight(DisplayScale) + 46; if (Height < MinHeight) Height = MinHeight; FitExpandedHeight(); search.Focus(); search.SelectAll(); }
         private string Tint() { try { Ui.Brush(Group.Color); return Group.Color; } catch { return "#EAF3EB"; } }
         public void RefreshItems() { if (expanded) FillItems(); else { SetModeLimits(Width); if (Group.CompactHeight <= 0) Height = Clamp(CompactHeight(), MinHeight, MaxHeight); Build(); EnsureVisible(); } }
         private void Build()
@@ -326,29 +344,61 @@ namespace LargeFolder
         private void ResetCardSize()
         {
             Group.CompactWidth = Group.CompactHeight = Group.ExpandedWidth = Group.ExpandedHeight = 0;
+            Group.DisplayScale = 0;
             ApplyModeSize(); controller.Save();
+        }
+        private void SetDisplayScale(double scale)
+        {
+            double normalized = CardMetrics.Normalize(scale);
+            // 100% is the historical default, so it stays out of config.json like other defaults.
+            Group.DisplayScale = Math.Abs(normalized - CardMetrics.DefaultScale) < 0.001 ? 0 : normalized;
+            ApplyModeSize(); controller.Save();
+        }
+        private void AddSizeItem(MenuItem parent, string label, double scale, double current)
+        {
+            var item = Ui.Menu(label, delegate { SetDisplayScale(scale); });
+            item.IsChecked = Math.Abs(current - scale) < 0.001;
+            parent.Items.Add(item);
+        }
+        private void AskDisplayScale()
+        {
+            WithModal(delegate {
+                string initial = Math.Round(DisplayScale * 100).ToString("0", CultureInfo.CurrentCulture);
+                string input = Ui.AskText(this, "显示大小", "输入百分比（80–200），例如 125", initial);
+                if (input == null) return;
+                double percent;
+                bool parsed = Double.TryParse(input.Trim().TrimEnd('%'), NumberStyles.Float, CultureInfo.CurrentCulture, out percent) ||
+                    Double.TryParse(input.Trim().TrimEnd('%'), NumberStyles.Float, CultureInfo.InvariantCulture, out percent);
+                if (!parsed) { MessageBox.Show(this, "请输入 80 到 200 之间的数字。", "显示大小"); return; }
+                if (percent < CardMetrics.MinScale * 100 || percent > CardMetrics.MaxScale * 100) {
+                    MessageBox.Show(this, "显示大小需在 80% 到 200% 之间。", "显示大小"); return;
+                }
+                SetDisplayScale(percent / 100.0);
+            });
         }
         private void BuildCompact()
         {
             if (compactPreview != null) content.Children.Remove(compactPreview);
             if (compactAllButton != null) content.Children.Remove(compactAllButton);
             compactAllButton = null;
-            var layout = CardGeometry.Preview(Width, Height, Group.Items.Count);
-            var preview = new WrapPanel { ItemWidth = 56, ItemHeight = 56, Width = layout.Columns * 56, Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+            var metrics = Metrics();
+            var layout = CardGeometry.Preview(Width, Height, Group.Items.Count, DisplayScale);
+            int iconRequest = IconRequestSize(metrics);
+            var preview = new WrapPanel { ItemWidth = metrics.CellWidth, ItemHeight = metrics.CellHeight, Width = layout.Columns * metrics.CellWidth, Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
             compactPreview = preview;
             foreach (var item in Group.Items.Take(layout.Capacity)) {
                 var current = item;
-                var tile = new Grid { Width = 52, Height = 56 };
-                tile.RowDefinitions.Add(new RowDefinition { Height = new GridLength(30) }); tile.RowDefinitions.Add(new RowDefinition { Height = new GridLength(26) });
-                tile.Children.Add(new Image { Source = ShellIcons.Get(item.Path, 48), Width = 26, Height = 26, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center });
-                var label = Ui.Text(Ui.DisplayName(item.Path), 10, cardText); label.Height = 26; label.TextAlignment = TextAlignment.Center; label.TextWrapping = TextWrapping.Wrap; label.TextTrimming = TextTrimming.CharacterEllipsis; label.LineHeight = 13; label.LineStackingStrategy = LineStackingStrategy.BlockLineHeight; label.VerticalAlignment = VerticalAlignment.Top; Grid.SetRow(label, 1); tile.Children.Add(label);
+                var tile = new Grid { Width = metrics.TileWidth, Height = metrics.TileHeight };
+                tile.RowDefinitions.Add(new RowDefinition { Height = new GridLength(metrics.ImageRowHeight) }); tile.RowDefinitions.Add(new RowDefinition { Height = new GridLength(metrics.LabelHeight) });
+                tile.Children.Add(new Image { Source = ShellIcons.Get(item.Path, iconRequest), Width = metrics.IconSize, Height = metrics.IconSize, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center });
+                var label = Ui.Text(Ui.DisplayName(item.Path), metrics.LabelFontSize, cardText); label.Height = metrics.LabelHeight; label.TextAlignment = TextAlignment.Center; label.TextWrapping = TextWrapping.Wrap; label.TextTrimming = TextTrimming.CharacterEllipsis; label.LineHeight = metrics.LabelLineHeight; label.LineStackingStrategy = LineStackingStrategy.BlockLineHeight; label.VerticalAlignment = VerticalAlignment.Top; Grid.SetRow(label, 1); tile.Children.Add(label);
                 DateTime lastOpened = DateTime.MinValue;
                 var button = Ui.Button("", delegate {
                     DateTime now = DateTime.UtcNow;
                     if ((now - lastOpened).TotalMilliseconds < Forms.SystemInformation.DoubleClickTime) return;
                     lastOpened = now; OpenItem(current);
                 }, false);
-                button.Content = tile; button.Padding = new Thickness(0); button.Margin = new Thickness(2, 0, 2, 0); button.Background = Brushes.Transparent; button.Template = ItemButtonTemplate(darkCard);
+                button.Content = tile; button.Padding = new Thickness(0); button.Margin = new Thickness(metrics.ItemMargin, 0, metrics.ItemMargin, 0); button.Background = Brushes.Transparent; button.Template = ItemButtonTemplate(darkCard);
                 button.ToolTip = Ui.DisplayName(item.Path) + "\n" + item.Path + "\n单击直接打开"; button.ContextMenu = ItemMenu(item);
                 System.Windows.Automation.AutomationProperties.SetName(button, Ui.DisplayName(item.Path));
                 preview.Children.Add(button);
@@ -384,21 +434,23 @@ namespace LargeFolder
         private void FillItems()
         {
             if (itemsPanel == null) return; itemsPanel.Children.Clear();
+            var metrics = Metrics();
+            int iconRequest = IconRequestSize(metrics);
             string query = search == null ? "" : search.Text.Trim();
             var matches = Group.Items.Where(i => query.Length == 0 || Ui.DisplayName(i.Path).IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0).ToList();
             resultLabel.Text = query.Length > 0 ? matches.Count + " / " + Group.Items.Count + " 个项目" : Group.Items.Count + " 个项目 · 双击打开";
             if (matches.Count == 0) {
-                var empty = new StackPanel { Width = Math.Max(180, ExpandedColumns() * 80), Margin = new Thickness(0, 30, 0, 15), HorizontalAlignment = HorizontalAlignment.Center };
+                var empty = new StackPanel { Width = Math.Max(180, ExpandedColumns() * metrics.CellWidth), Margin = new Thickness(0, 30, 0, 15), HorizontalAlignment = HorizontalAlignment.Center };
                 var headline = Ui.Text(query.Length == 0 ? "拖入文件或文件夹" : "没有找到相关项目", 13, cardInk); headline.HorizontalAlignment = HorizontalAlignment.Center; empty.Children.Add(headline);
                 itemsPanel.Children.Add(empty); FitExpandedHeight(); return;
             }
             foreach (var item in matches) {
                 var current = item;
-                var tile = new Grid { Width = 66, Height = 72 };
-                tile.RowDefinitions.Add(new RowDefinition { Height = new GridLength(42) }); tile.RowDefinitions.Add(new RowDefinition { Height = new GridLength(30) });
-                tile.Children.Add(new Image { Source = ShellIcons.Get(item.Path, 48), Width = 34, Height = 34, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center });
-                var label = Ui.Text(Ui.DisplayName(item.Path), 11, cardText); label.Height = 30; label.TextAlignment = TextAlignment.Center; label.TextWrapping = TextWrapping.Wrap; label.TextTrimming = TextTrimming.CharacterEllipsis; label.LineHeight = 15; label.LineStackingStrategy = LineStackingStrategy.BlockLineHeight; label.VerticalAlignment = VerticalAlignment.Top; Grid.SetRow(label, 1); tile.Children.Add(label);
-                var button = Ui.Button("", delegate { }, false); button.Width = 80; button.Height = 86; button.Padding = new Thickness(7); button.Background = Brushes.Transparent; button.Content = tile; button.Template = ItemButtonTemplate(darkCard);
+                var tile = new Grid { Width = metrics.TileWidth, Height = metrics.TileHeight };
+                tile.RowDefinitions.Add(new RowDefinition { Height = new GridLength(metrics.ImageRowHeight) }); tile.RowDefinitions.Add(new RowDefinition { Height = new GridLength(metrics.LabelHeight) });
+                tile.Children.Add(new Image { Source = ShellIcons.Get(item.Path, iconRequest), Width = metrics.IconSize, Height = metrics.IconSize, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center });
+                var label = Ui.Text(Ui.DisplayName(item.Path), metrics.LabelFontSize, cardText); label.Height = metrics.LabelHeight; label.TextAlignment = TextAlignment.Center; label.TextWrapping = TextWrapping.Wrap; label.TextTrimming = TextTrimming.CharacterEllipsis; label.LineHeight = metrics.LabelLineHeight; label.LineStackingStrategy = LineStackingStrategy.BlockLineHeight; label.VerticalAlignment = VerticalAlignment.Top; Grid.SetRow(label, 1); tile.Children.Add(label);
+                var button = Ui.Button("", delegate { }, false); button.Width = metrics.CellWidth; button.Height = metrics.CellHeight; button.Padding = new Thickness(metrics.ItemPadding); button.Background = Brushes.Transparent; button.Content = tile; button.Template = ItemButtonTemplate(darkCard);
                 button.ToolTip = item.Path + (string.IsNullOrEmpty(item.OriginalPath) ? "" : "\n原位置：" + item.OriginalPath) + "\n按住拖动可调整顺序"; button.ContextMenu = ItemMenu(item); button.Tag = item;
                 System.Windows.Automation.AutomationProperties.SetName(button, Ui.DisplayName(item.Path));
                 bool itemPressed = false; Point itemDown = new Point();
@@ -452,6 +504,15 @@ namespace LargeFolder
             menu.Items.Add(Ui.Menu("仅添加文件 / 快捷方式入口…", delegate { PickFiles(true); }));
             menu.Items.Add(Ui.Menu("搜索此分组 (Ctrl+F)", ShowSearch));
             menu.Items.Add(Ui.Menu("恢复默认大小", ResetCardSize));
+            var sizes = new MenuItem { Header = "显示大小" };
+            double scale = DisplayScale;
+            AddSizeItem(sizes, "小（85%）", 0.85, scale);
+            AddSizeItem(sizes, "标准（100%）", CardMetrics.DefaultScale, scale);
+            AddSizeItem(sizes, "大（120%）", 1.2, scale);
+            AddSizeItem(sizes, "特大（150%）", 1.5, scale);
+            sizes.Items.Add(new Separator());
+            sizes.Items.Add(Ui.Menu("自定义…", AskDisplayScale));
+            menu.Items.Add(sizes);
             menu.Items.Add(new Separator());
             menu.Items.Add(Ui.Menu("新建分组…", delegate { WithModal(delegate { controller.NewGroup(this); }); }));
             menu.Items.Add(Ui.Menu("重命名分组…", Rename));
